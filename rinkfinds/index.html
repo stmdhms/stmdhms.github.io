@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rink Finds</title>
+<meta name="description" content="Tag vintage-shop spots where you find NHL team gear, with GPS and a map.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rink Finds">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b2d6b">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quick, sporty, a thrift-hunter's tool used one-handed in a shop aisle
+   IDEA: a rink seen from above: white ice, red goal line, blue lines
+   PICTURE: the map is the rink; team pins are coloured pucks
+   COLOUR and TYPE: ice white / deep rink blue / goal-line red; Barlow Condensed 800 + Barlow
+   LAYOUT: title strip, map, big tag button, list of finds, export at the end */
+:root{--bg:#f3f7fc;--card:#fff;--ink:#0a1626;--mute:#56657a;--line:#d6dfeb;--ice:#e6eff9;--blue:#0b2d6b;--red:#d0142c;--shadow:0 6px 20px rgba(10,30,60,.12)}
+@media (prefers-color-scheme:dark){:root{--bg:#08111f;--card:#101c2f;--ink:#e9eff8;--mute:#97a6ba;--line:#22334d;--ice:#0d1828;--blue:#2c5fc4;--shadow:0 6px 20px rgba(0,0,0,.4)}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:800;line-height:1.05;margin:0}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--blue);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:4px solid var(--red)}
+.top h1{font-size:30px;letter-spacing:.01em}
+.top .count{margin-left:auto;font-family:"Barlow Condensed";font-weight:600;font-size:18px;opacity:.9;white-space:nowrap}
+.mapwrap{position:relative;height:clamp(260px,46vh,520px);background:var(--ice);border-bottom:3px solid var(--blue)}
+#map{position:absolute;inset:0}
+.mapwrap .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:500;background:var(--red);color:#fff;font-weight:600;padding:8px 14px;border-radius:999px;box-shadow:var(--shadow);white-space:nowrap}
+.mapwrap .nomap{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
+.pin{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--c1);color:var(--fg);border:4px solid var(--c2);font:800 12px/1 "Barlow Condensed",sans-serif;box-shadow:0 3px 8px rgba(0,0,0,.35)}
+.me{width:18px;height:18px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 6px rgba(26,115,232,.25)}
+.leaflet-container{font:inherit}
+</style>
+<header class="top">
+  <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="19" rx="13" ry="6" fill="#111"/><rect x="3" y="12" width="26" height="7" fill="#111"/><ellipse cx="16" cy="12" rx="13" ry="6" fill="#333"/><ellipse cx="16" cy="12" rx="9" ry="3.6" fill="none" stroke="#d0142c" stroke-width="1.5"/></svg>
+  <h1>Rink Finds</h1>
+  <span class="count" id="count">0 finds</span>
+</header>
+<section class="mapwrap">
+  <div id="map"></div>
+  <div class="hint" id="pickHint" hidden>Tap the map to drop a pin</div>
+</section>
+
+<style>
+.tagbar{padding:16px;display:grid;gap:10px;max-width:760px;margin:0 auto}
+.row{display:flex;gap:10px;align-items:stretch}
+.teamchip{display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 14px 6px 6px;border-radius:14px;border:2px solid var(--line);background:var(--card);text-align:left;flex:1}
+.teamchip .sw{flex:none}
+.teamchip b{display:block;font-family:"Barlow Condensed";font-size:20px;line-height:1.1}
+.teamchip small{color:var(--mute);font-size:13px}
+.sw{width:40px;height:40px;border-radius:50%;background:var(--c1);border:4px solid var(--c2);display:grid;place-items:center;color:var(--fg);font:800 12px/1 "Barlow Condensed"}
+.big{width:100%;min-height:64px;border:0;border-radius:16px;background:var(--red);color:#fff;font:800 26px/1 "Barlow Condensed";letter-spacing:.02em;box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;gap:10px}
+.big:disabled{opacity:.7}
+.ghost{min-height:44px;padding:0 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-weight:600}
+.msg{margin:0;color:var(--mute);font-size:14px;min-height:1.2em}
+.spin{width:20px;height:20px;border:3px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+</style>
+<section class="tagbar">
+  <div class="row">
+    <button class="teamchip" id="teamBtn" type="button"></button>
+  </div>
+  <button class="big" id="tagBtn" type="button">Tag this spot</button>
+  <div class="row">
+    <button class="ghost" id="pickBtn" type="button" style="flex:1">Pick on map instead</button>
+    <button class="ghost" id="locBtn" type="button" style="flex:1">Show me on map</button>
+  </div>
+  <p class="msg" id="gpsMsg" role="status"></p>
+</section>
+
+<style>
+.list{max-width:760px;margin:0 auto;padding:0 16px 24px}
+.tabs{display:flex;gap:6px;border-bottom:2px solid var(--line);margin-bottom:12px}
+.tabs button{border:0;background:none;padding:10px 12px;min-height:44px;font:800 20px/1 "Barlow Condensed";color:var(--mute);border-bottom:4px solid transparent;margin-bottom:-2px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--red)}
+.filter{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.filter select,.filter input{min-height:44px;border:2px solid var(--line);border-radius:12px;background:var(--card);padding:0 10px;font-size:16px;flex:1}
+.find{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;background:var(--card);border-radius:16px;padding:12px;margin-bottom:10px;box-shadow:var(--shadow);border-left:8px solid var(--c1)}
+.find h3{font-size:21px}
+.find .meta{color:var(--mute);font-size:14px}
+.find .note{margin:4px 0 0;font-size:15px;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--ice);margin-right:4px;white-space:nowrap}
+.tag.got{background:#1d8a4a;color:#fff}
+.acts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.acts button,.acts a{min-height:40px;padding:0 12px;border-radius:10px;border:2px solid var(--line);background:none;font-weight:600;font-size:14px;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center}
+.acts .del{color:var(--red)}
+.empty{text-align:center;color:var(--mute);padding:28px 12px;border:2px dashed var(--line);border-radius:16px}
+.bar{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:10px}
+.bar .track{height:28px;background:var(--ice);border-radius:8px;overflow:hidden;position:relative}
+.bar .fill{height:100%;background:linear-gradient(90deg,var(--c1),var(--c1) 85%,var(--c2) 85%)}
+.bar .lab{position:absolute;left:10px;top:50%;transform:translateY(-50%);font-weight:700;font-size:14px;white-space:nowrap;color:var(--ink);text-shadow:0 0 4px var(--bg)}
+.bar .n{font:800 20px/1 "Barlow Condensed";text-align:right;min-width:2ch}
+</style>
+<section class="list">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tabFinds" aria-selected="true" type="button">Finds</button>
+    <button role="tab" id="tabTeams" aria-selected="false" type="button">By team</button>
+  </div>
+  <div id="paneFinds">
+    <div class="filter">
+      <select id="filterTeam" aria-label="Filter by team"></select>
+      <input id="filterText" type="search" placeholder="Search shop or note" aria-label="Search">
+    </div>
+    <div id="finds"></div>
+  </div>
+  <div id="paneTeams" hidden></div>
+</section>
+
+<style>
+.foot{max-width:760px;margin:0 auto;padding:8px 16px calc(32px + env(safe-area-inset-bottom));display:grid;gap:10px}
+.foot h2{font-size:22px}
+.foot p{margin:0;color:var(--mute);font-size:14px}
+.foot .row{flex-wrap:wrap}
+.foot label.ghost{display:inline-flex;align-items:center}
+</style>
+<footer class="foot">
+  <h2>Backup</h2>
+  <p>Finds are saved on this phone, in this browser. Export now and then so you don't lose them.</p>
+  <div class="row">
+    <button class="ghost" id="exportBtn" type="button">Download backup</button>
+    <button class="ghost" id="copyBtn" type="button">Copy as text</button>
+    <label class="ghost" for="importFile">Import backup</label>
+    <input type="file" id="importFile" accept=".json,application/json" hidden>
+  </div>
+</footer>
+
+<style>
+dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:760px;max-height:88vh;border-radius:20px 20px 0 0;background:var(--card);color:var(--ink);box-shadow:0 -10px 40px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(5,12,25,.55)}
+.sh{position:sticky;top:0;background:var(--card);padding:14px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:2px solid var(--line);z-index:2}
+.sh h2{font-size:26px;flex:1}
+.sb{padding:14px 16px calc(20px + env(safe-area-inset-bottom))}
+.x{min-width:44px;min-height:44px;border:0;background:var(--ice);border-radius:12px;font-size:22px;line-height:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0 18px}
+.tm{display:flex;align-items:center;gap:8px;min-height:52px;padding:4px 8px 4px 4px;border-radius:12px;border:2px solid var(--line);background:none;text-align:left;font-weight:600;font-size:14px;line-height:1.15}
+.tm .sw{width:36px;height:36px;font-size:11px;flex:none}
+.tm small{display:block;color:var(--mute);font-weight:500;font-size:12px}
+.tm[aria-pressed=true]{border-color:var(--red);background:var(--ice)}
+.sb h3{font-size:18px;color:var(--mute)}
+.fld{display:grid;gap:6px;margin-bottom:14px}
+.fld>span{font-weight:700;font-size:14px}
+.fld input,.fld textarea{width:100%;min-height:48px;border:2px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{position:relative}
+.chips input{position:absolute;opacity:0;inset:0}
+.chips span{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:999px;border:2px solid var(--line);font-weight:600}
+.chips input:checked+span{background:var(--blue);color:#fff;border-color:var(--blue)}
+.chips input:focus-visible+span{outline:3px solid var(--red)}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}
+.chk input{width:24px;height:24px;accent-color:var(--red)}
+.loc{font-size:13px;color:var(--mute);margin:0 0 14px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,150%);background:#0a1626;color:#fff;padding:10px 10px 10px 16px;border-radius:14px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);transition:transform .25s;z-index:2000;max-width:calc(100% - 24px)}
+.toast.on{transform:translate(-50%,0)}
+.toast button{min-height:40px;border:0;border-radius:10px;background:#fff;color:#0a1626;font-weight:700;padding:0 12px}
+</style>
+
+<dialog id="teamDlg" aria-labelledby="teamDlgT">
+  <div class="sh"><h2 id="teamDlgT">Pick a team</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <div class="sb">
+    <div class="fld"><input id="teamSearch" type="search" placeholder="Search teams or cities" aria-label="Search teams"></div>
+    <div id="teamGrids"></div>
+  </div>
+</dialog>
+
+<dialog id="formDlg" aria-labelledby="formDlgT">
+  <form id="findForm" method="dialog">
+    <div class="sh"><h2 id="formDlgT">New find</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+    <div class="sb">
+      <div class="fld"><span>Team</span><button class="teamchip" id="formTeam" type="button"></button></div>
+      <div class="fld"><span>What is it?</span>
+        <div class="chips" id="itemChips"></div>
+      </div>
+      <label class="fld"><span>Shop name</span><input id="fShop" list="shopList" autocomplete="off" placeholder="e.g. Ragtag Harajuku"></label>
+      <datalist id="shopList"></datalist>
+      <label class="fld"><span>Price (optional)</span><input id="fPrice" inputmode="decimal" autocomplete="off" placeholder="e.g. ¥4,800 or $35"></label>
+      <label class="fld"><span>Notes (optional)</span><textarea id="fNote" rows="2" placeholder="Era, size, condition, which rack…"></textarea></label>
+      <label class="chk"><input type="checkbox" id="fBought"> I bought it</label>
+      <p class="loc" id="fLoc"></p>
+      <button class="big" type="submit" id="saveBtn">Save find</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastTxt"></span><button type="button" id="toastBtn" hidden>Undo</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+// [abbr, name, primary, secondary, years (retro only)]
+const NOW=[["ANA","Anaheim Ducks","#F47A38","#111111"],["BOS","Boston Bruins","#FFB81C","#111111"],["BUF","Buffalo Sabres","#003087","#FFB81C"],["CGY","Calgary Flames","#C8102E","#F1BE48"],["CAR","Carolina Hurricanes","#CC0000","#111111"],["CHI","Chicago Blackhawks","#CF0A2C","#111111"],["COL","Colorado Avalanche","#6F263D","#236192"],["CBJ","Columbus Blue Jackets","#002654","#CE1126"],["DAL","Dallas Stars","#006847","#8F8F8C"],["DET","Detroit Red Wings","#CE1126","#FFFFFF"],["EDM","Edmonton Oilers","#041E42","#FF4C00"],["FLA","Florida Panthers","#041E42","#C8102E"],["LAK","Los Angeles Kings","#111111","#A2AAAD"],["MIN","Minnesota Wild","#154734","#A6192E"],["MTL","Montréal Canadiens","#AF1E2D","#192168"],["NSH","Nashville Predators","#FFB81C","#041E42"],["NJD","New Jersey Devils","#CE1126","#111111"],["NYI","New York Islanders","#00539B","#F47D30"],["NYR","New York Rangers","#0038A8","#CE1126"],["OTT","Ottawa Senators","#C52032","#C2912C"],["PHI","Philadelphia Flyers","#F74902","#111111"],["PIT","Pittsburgh Penguins","#111111","#FCB514"],["SJS","San Jose Sharks","#006D75","#EA7200"],["SEA","Seattle Kraken","#001628","#99D9D9"],["STL","St. Louis Blues","#002F87","#FCB514"],["TBL","Tampa Bay Lightning","#002868","#FFFFFF"],["TOR","Toronto Maple Leafs","#00205B","#FFFFFF"],["UTA","Utah Mammoth","#6CACE4","#111111"],["VAN","Vancouver Canucks","#00205B","#00843D"],["VGK","Vegas Golden Knights","#B4975A","#333F42"],["WSH","Washington Capitals","#041E42","#C8102E"],["WPG","Winnipeg Jets","#041E42","#AC162C"]];
+const RETRO=[["HFD","Hartford Whalers","#00843D","#0046AD","1979–97"],["QUE","Quebec Nordiques","#003DA5","#CE1126","1979–95"],["MNS","Minnesota North Stars","#006847","#FFB81C","1967–93"],["WIN","Winnipeg Jets (original)","#002E62","#C8102E","1979–96"],["MDA","Mighty Ducks of Anaheim","#4F2683","#00685E","1993–2006"],["ATL","Atlanta Thrashers","#041E42","#5C88DA","1999–2011"],["AFL","Atlanta Flames","#C8102E","#F1BE48","1972–80"],["ARI","Phoenix / Arizona Coyotes","#8C2633","#E2D6B5","1996–2024"],["UHC","Utah Hockey Club","#6CACE4","#111111","2024–25"],["CLR","Colorado Rockies","#003087","#C8102E","1976–82"],["KCS","Kansas City Scouts","#003087","#FFB81C","1974–76"],["CGS","California Golden Seals","#006747","#FFB81C","1967–76"],["CLE","Cleveland Barons","#C8102E","#111111","1976–78"]];
+const ITEMS=["Jersey","Cap","Jacket","Tee / hoodie","Pennant / puck","Other"];
+const TEAM={};[...NOW,...RETRO].forEach(t=>TEAM[t[0]]={a:t[0],n:t[1],c1:t[2],c2:t[3],y:t[4]||""});
+const KEY="rinkfinds.v1",RKEY="rinkfinds.recent";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fg=hex=>{const n=parseInt(hex.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;return (0.299*r+0.587*g+0.114*b)>150?"#111":"#fff"};
+const vars=t=>`--c1:${t.c1};--c2:${t.c2};--fg:${fg(t.c1)}`;
+const team=a=>TEAM[a]||{a:"?",n:"Unknown team",c1:"#777",c2:"#333",y:""};
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast("Couldn't save — storage is full or blocked")}};
+let finds=load(KEY,[]);if(!Array.isArray(finds))finds=[];
+let recent=load(RKEY,[]);if(!Array.isArray(recent))recent=[];
+let cur=recent[0]||"";        // team for next tag
+let draft=null;               // {id?,lat,lng,acc,ts?}
+let formTeam="";
+let pickerTarget="main";
+let picking=false;
+let lastFix=null;
+
+// ---------- map ----------
+let map=null,layer=null,meMk=null;
+if(window.L){
+  map=L.map("map",{zoomControl:true,attributionControl:true}).setView([20,0],2);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+  layer=L.layerGroup().addTo(map);
+  map.on("click",e=>{if(!picking)return;setPicking(false);openForm({lat:e.latlng.lat,lng:e.latlng.lng,acc:null})});
+}else{
+  $("map").innerHTML='<div class="nomap">Map couldn\'t load (offline?). Tagging still works — finds will show here once you\'re back online.</div>';
+}
+const pinIcon=t=>L.divIcon({className:"",html:`<span class="pin" style="${vars(t)}">${esc(t.a)}</span>`,iconSize:[38,38],iconAnchor:[19,19],popupAnchor:[0,-18]});
+function drawMap(fit){
+  if(!map)return;layer.clearLayers();
+  const pts=[];
+  for(const f of finds){const t=team(f.team);pts.push([f.lat,f.lng]);
+    L.marker([f.lat,f.lng],{icon:pinIcon(t)}).bindPopup(`<b>${esc(t.n)}</b><br>${esc(f.item||"")}${f.shop?" · "+esc(f.shop):""}<br><small>${esc(fmt(f.ts))}</small>`).addTo(layer)}
+  if(fit&&pts.length){pts.length===1?map.setView(pts[0],15):map.fitBounds(pts,{padding:[40,40],maxZoom:15})}
+}
+function showMe(p){if(!map)return;const ll=[p.lat,p.lng];
+  if(meMk)meMk.setLatLng(ll);else meMk=L.marker(ll,{icon:L.divIcon({className:"",html:'<span class="me"></span>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:-100}).addTo(map);
+  map.setView(ll,Math.max(map.getZoom(),16))}
+
+// ---------- helpers ----------
+const fmt=ts=>new Date(ts).toLocaleString([], {month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
+function dist(a,b){const R=6371e3,r=Math.PI/180,dLa=(b.lat-a.lat)*r,dLo=(b.lng-a.lng)*r;const h=Math.sin(dLa/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+let toastT=0,undoFn=null;
+function toast(msg,undo){$("toastTxt").textContent=msg;undoFn=undo||null;$("toastBtn").hidden=!undo;$("toast").classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>{$("toast").classList.remove("on");undoFn=null},undo?6000:2600)}
+$("toastBtn").addEventListener("click",()=>{if(undoFn)undoFn();undoFn=null;$("toast").classList.remove("on")});
+function save(){store(KEY,finds)}
+function chip(el,a){
+  if(!a){el.innerHTML='<span class="sw" style="--c1:var(--ice);--c2:var(--line);--fg:var(--mute)">?</span><span><b>Choose team</b><small>Tap to pick from 45 teams</small></span>';return}
+  const t=team(a);el.innerHTML=`<span class="sw" style="${vars(t)}">${esc(t.a)}</span><span><b>${esc(t.n)}</b><small>${t.y?"Retro · "+esc(t.y):"Tap to change"}</small></span>`}
+
+// ---------- team picker ----------
+function tmBtn(t,sel){return `<button type="button" class="tm" data-team="${t.a}" aria-pressed="${t.a===sel}"><span class="sw" style="${vars(t)}">${esc(t.a)}</span><span>${esc(t.n)}${t.y?`<small>${esc(t.y)}</small>`:""}</span></button>`}
+function drawTeams(){
+  const q=$("teamSearch").value.trim().toLowerCase(),sel=pickerTarget==="form"?formTeam:cur;
+  const m=t=>!q||t.n.toLowerCase().includes(q)||t.a.toLowerCase().includes(q);
+  const now=NOW.map(x=>TEAM[x[0]]).filter(m),old=RETRO.map(x=>TEAM[x[0]]).filter(m),rec=q?[]:recent.slice(0,4).map(a=>TEAM[a]).filter(Boolean);
+  let h="";
+  if(rec.length)h+=`<h3>Recent</h3><div class="grid">${rec.map(t=>tmBtn(t,sel)).join("")}</div>`;
+  if(now.length)h+=`<h3>Current teams</h3><div class="grid">${now.map(t=>tmBtn(t,sel)).join("")}</div>`;
+  if(old.length)h+=`<h3>Retro &amp; relocated</h3><div class="grid">${old.map(t=>tmBtn(t,sel)).join("")}</div>`;
+  $("teamGrids").innerHTML=h||'<p class="empty">No team matches that.</p>';
+}
+function openPicker(target){pickerTarget=target;$("teamSearch").value="";drawTeams();$("teamDlg").showModal()}
+$("teamSearch").addEventListener("input",drawTeams);
+$("teamGrids").addEventListener("click",e=>{const b=e.target.closest("[data-team]");if(!b)return;const a=b.dataset.team;
+  recent=[a,...recent.filter(x=>x!==a)].slice(0,8);store(RKEY,recent);
+  if(pickerTarget==="form"){formTeam=a;chip($("formTeam"),a)}else{cur=a;chip($("teamBtn"),a)}
+  $("teamDlg").close()});
+$("teamBtn").addEventListener("click",()=>openPicker("main"));
+$("formTeam").addEventListener("click",()=>openPicker("form"));
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+document.querySelectorAll("dialog").forEach(d=>d.addEventListener("click",e=>{if(e.target===d)d.close()}));
+
+// ---------- tagging ----------
+$("itemChips").innerHTML=ITEMS.map((x,i)=>`<label><input type="radio" name="item" value="${esc(x)}"${i===0?" checked":""}><span>${esc(x)}</span></label>`).join("");
+function getFix(){return new Promise((res,rej)=>{
+  if(!navigator.geolocation)return rej(new Error("This browser has no GPS access."));
+  navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}),
+    e=>rej(new Error(e.code===1?"Location permission is off. Allow it for this site in your browser settings, or use “Pick on map”.":e.code===3?"GPS timed out — try again near a window or use “Pick on map”.":"Couldn't get your location.")),
+    {enableHighAccuracy:true,timeout:20000,maximumAge:15000})})}
+async function locate(){
+  const b=$("tagBtn");b.disabled=true;b.innerHTML='<span class="spin"></span> Finding you…';$("gpsMsg").textContent="";
+  try{const p=await getFix();lastFix=p;showMe(p);return p}
+  catch(err){$("gpsMsg").textContent=err.message;return null}
+  finally{b.disabled=false;b.textContent="Tag this spot"}}
+$("tagBtn").addEventListener("click",async()=>{const p=await locate();if(p)openForm(p)});
+$("locBtn").addEventListener("click",async()=>{const p=await locate();if(p)$("gpsMsg").textContent=`You're here (±${p.acc} m).`});
+function setPicking(on){picking=on;$("pickHint").hidden=!on;$("pickBtn").textContent=on?"Cancel picking":"Pick on map instead";if(on&&map)document.querySelector(".mapwrap").scrollIntoView({behavior:"smooth"})}
+$("pickBtn").addEventListener("click",()=>{if(!map){$("gpsMsg").textContent="The map isn't loaded, so pins can't be placed by hand right now.";return}setPicking(!picking)});
+
+function shopsNear(p){return finds.filter(f=>f.shop&&dist(p,f)<80).sort((a,b)=>dist(p,a)-dist(p,b))}
+function openForm(p,f){
+  draft={...p};const edit=!!f;
+  $("formDlgT").textContent=edit?"Edit find":"New find";$("saveBtn").textContent=edit?"Save changes":"Save find";
+  formTeam=edit?f.team:cur;chip($("formTeam"),formTeam);
+  const item=edit?f.item:ITEMS[0];document.querySelectorAll('[name=item]').forEach(r=>r.checked=r.value===item);
+  const near=edit?[]:shopsNear(p);
+  $("fShop").value=edit?(f.shop||""):(near[0]?.shop||"");
+  $("fPrice").value=edit?(f.price||""):"";$("fNote").value=edit?(f.note||""):"";$("fBought").checked=edit?!!f.bought:false;
+  $("shopList").innerHTML=[...new Set(finds.map(x=>x.shop).filter(Boolean))].map(s=>`<option value="${esc(s)}">`).join("");
+  $("fLoc").textContent=`📍 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${p.acc!=null?` · ±${p.acc} m`:" · placed by hand"}${near.length?" · shop name filled from your earlier find here":""}`;
+  $("formDlg").showModal();
+}
+$("findForm").addEventListener("submit",e=>{e.preventDefault();
+  if(!formTeam){openPicker("form");return}
+  const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),team:formTeam,
+    item:(document.querySelector('[name=item]:checked')||{}).value||"Other",shop:$("fShop").value.trim(),price:$("fPrice").value.trim(),
+    note:$("fNote").value.trim(),bought:$("fBought").checked,lat:draft.lat,lng:draft.lng,acc:draft.acc,ts:draft.ts||Date.now()};
+  const i=finds.findIndex(x=>x.id===rec.id);if(i>=0)finds[i]=rec;else finds.unshift(rec);
+  if(formTeam!==cur&&!draft.id){cur=formTeam;chip($("teamBtn"),cur)}
+  recent=[formTeam,...recent.filter(x=>x!==formTeam)].slice(0,8);store(RKEY,recent);
+  save();$("formDlg").close();render();drawMap(false);
+  if(map)map.setView([rec.lat,rec.lng],Math.max(map.getZoom(),15));
+  toast(i>=0?"Find updated":`Tagged ${team(rec.team).n}`)});
+
+// ---------- list ----------
+function render(){
+  $("count").textContent=`${finds.length} find${finds.length===1?"":"s"}`;
+  const fs=$("filterTeam"),keep=fs.value,present=[...new Set(finds.map(f=>f.team))].sort((a,b)=>team(a).n.localeCompare(team(b).n));
+  fs.innerHTML=`<option value="">All teams</option>`+present.map(a=>`<option value="${esc(a)}">${esc(team(a).n)}</option>`).join("");
+  fs.value=present.includes(keep)?keep:"";
+  const q=$("filterText").value.trim().toLowerCase();
+  const list=finds.filter(f=>(!fs.value||f.team===fs.value)&&(!q||[f.shop,f.note,f.item,team(f.team).n].join(" ").toLowerCase().includes(q))).sort((a,b)=>b.ts-a.ts);
+  $("finds").innerHTML=finds.length===0?'<div class="empty"><b>No finds yet.</b><br>Spot some team gear on a rack? Pick the team and hit “Tag this spot”.</div>'
+   :list.length===0?'<div class="empty">Nothing matches that filter.</div>'
+   :list.map(f=>{const t=team(f.team);return `<article class="find" style="${vars(t)}">
+      <span class="sw">${esc(t.a)}</span>
+      <div><h3>${esc(t.n)}</h3>
+        <div class="meta">${esc(f.shop||"Unnamed shop")} · ${esc(fmt(f.ts))}</div>
+        <div style="margin-top:4px"><span class="tag">${esc(f.item)}</span>${f.price?`<span class="tag">${esc(f.price)}</span>`:""}${f.bought?'<span class="tag got">Bought</span>':""}</div>
+        ${f.note?`<p class="note">${esc(f.note)}</p>`:""}</div>
+      <div class="acts"><button type="button" data-act="show" data-id="${esc(f.id)}">Show on map</button>
+        <a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}" target="_blank" rel="noopener">Directions</a>
+        <button type="button" data-act="edit" data-id="${esc(f.id)}">Edit</button>
+        <button type="button" class="del" data-act="del" data-id="${esc(f.id)}">Delete</button></div></article>`}).join("");
+  // tally
+  const counts={};finds.forEach(f=>counts[f.team]=(counts[f.team]||0)+1);
+  const rows=Object.entries(counts).sort((a,b)=>b[1]-a[1]||team(a[0]).n.localeCompare(team(b[0]).n)),max=rows[0]?.[1]||1;
+  const bought=finds.filter(f=>f.bought).length,shops=new Set(finds.map(f=>f.shop).filter(Boolean)).size;
+  $("paneTeams").innerHTML=rows.length?`<p class="msg" style="margin-bottom:12px">${rows.length} team${rows.length===1?"":"s"} spotted across ${shops} named shop${shops===1?"":"s"} · ${bought} bought</p>`+
+    rows.map(([a,n])=>{const t=team(a);return `<div class="bar" style="${vars(t)}"><span class="sw">${esc(t.a)}</span><div class="track"><div class="fill" style="width:${Math.max(8,n/max*100)}%"></div><span class="lab">${esc(t.n)}</span></div><span class="n">${n}</span></div>`}).join("")
+    :'<div class="empty">Your team tally shows up here once you tag something.</div>';
+}
+$("filterTeam").addEventListener("change",render);$("filterText").addEventListener("input",render);
+$("finds").addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b)return;const f=finds.find(x=>x.id===b.dataset.id);if(!f)return;
+  if(b.dataset.act==="show"){if(map){document.querySelector(".mapwrap").scrollIntoView({behavior:"smooth"});map.setView([f.lat,f.lng],17);layer.eachLayer(m=>{const ll=m.getLatLng();if(ll.lat===f.lat&&ll.lng===f.lng)m.openPopup()})}}
+  else if(b.dataset.act==="edit")openForm({id:f.id,lat:f.lat,lng:f.lng,acc:f.acc,ts:f.ts},f);
+  else if(b.dataset.act==="del"){const i=finds.indexOf(f);finds.splice(i,1);save();render();drawMap(false);
+    toast(`Deleted ${team(f.team).n}`,()=>{finds.splice(i,0,f);save();render();drawMap(false)})}});
+function tab(which){const a=which==="finds";$("tabFinds").setAttribute("aria-selected",a);$("tabTeams").setAttribute("aria-selected",!a);$("paneFinds").hidden=!a;$("paneTeams").hidden=a}
+$("tabFinds").addEventListener("click",()=>tab("finds"));$("tabTeams").addEventListener("click",()=>tab("teams"));
+
+// ---------- backup ----------
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+$("exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify({app:"rinkfinds",v:1,finds},null,1)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`rink-finds-${today()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)});
+$("copyBtn").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(JSON.stringify({app:"rinkfinds",v:1,finds}));toast("Backup copied — paste it into a note")}catch(e){toast("Copy was blocked by the browser")}});
+$("importFile").addEventListener("change",async e=>{const file=e.target.files[0];e.target.value="";if(!file)return;
+  try{const d=JSON.parse(await file.text());const arr=Array.isArray(d)?d:d.finds;if(!Array.isArray(arr))throw 0;
+    const ids=new Set(finds.map(f=>f.id));let n=0;
+    for(const f of arr){if(f&&f.id&&typeof f.lat==="number"&&typeof f.lng==="number"&&!ids.has(f.id)){finds.push({...f,ts:Number(f.ts)||Date.now()});n++}}
+    save();render();drawMap(true);toast(`Imported ${n} new find${n===1?"":"s"}`)}catch(err){toast("That file isn't a Rink Finds backup")}});
+
+chip($("teamBtn"),cur);render();drawMap(true);
+}
+</script>
+</body>
+</html>
