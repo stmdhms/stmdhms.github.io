@@ -13,9 +13,9 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" crossorigin>
 <style>
 /* VOICE: quick, sporty, a thrift-hunter's tool used one-handed in a shop aisle
    IDEA: a rink seen from above: white ice, red goal line, blue lines
@@ -44,6 +44,9 @@ button{cursor:pointer}
 .mapwrap .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:500;background:var(--red);color:#fff;font-weight:600;padding:8px 14px;border-radius:999px;box-shadow:var(--shadow);white-space:nowrap}
 .mapwrap .nomap{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
 .pin{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--c1);color:var(--fg);border:4px solid var(--c2);font:800 12px/1 "Barlow Condensed",sans-serif;box-shadow:0 3px 8px rgba(0,0,0,.35)}
+.pin{position:relative}
+.pin .n{position:absolute;top:-10px;right:-12px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#fff;color:#0a1626;border:2px solid #0a1626;font-size:13px;line-height:18px;text-align:center}
+.pop{margin:6px 0 0;padding:0;list-style:none}.pop li{padding:6px 0;border-top:1px solid #d6dfeb}
 .me{width:18px;height:18px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 6px rgba(26,115,232,.25)}
 .leaflet-container{font:inherit}
 </style>
@@ -102,9 +105,9 @@ button{cursor:pointer}
 .acts .del{color:var(--red)}
 .empty{text-align:center;color:var(--mute);padding:28px 12px;border:2px dashed var(--line);border-radius:16px}
 .bar{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:10px}
-.bar .track{height:28px;background:var(--ice);border-radius:8px;overflow:hidden;position:relative}
+.bar .track{height:12px;margin-top:4px;background:var(--ice);border-radius:6px;overflow:hidden}
 .bar .fill{height:100%;background:linear-gradient(90deg,var(--c1),var(--c1) 85%,var(--c2) 85%)}
-.bar .lab{position:absolute;left:10px;top:50%;transform:translateY(-50%);font-weight:700;font-size:14px;white-space:nowrap;color:var(--ink);text-shadow:0 0 4px var(--bg)}
+.bar .lab{display:block;font-weight:700;font-size:15px;line-height:1.2;color:var(--ink)}
 .bar .n{font:800 20px/1 "Barlow Condensed";text-align:right;min-width:2ch}
 </style>
 <section class="list">
@@ -136,6 +139,7 @@ button{cursor:pointer}
     <button class="ghost" id="exportBtn" type="button">Download backup</button>
     <button class="ghost" id="copyBtn" type="button">Copy as text</button>
     <label class="ghost" for="importFile">Import backup</label>
+    <button class="ghost" id="pasteBtn" type="button">Paste backup text</button>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
   </div>
 </footer>
@@ -165,6 +169,7 @@ dialog::backdrop{background:rgba(5,12,25,.55)}
 .chk{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}
 .chk input{width:24px;height:24px;accent-color:var(--red)}
 .loc{font-size:13px;color:var(--mute);margin:0 0 14px}
+.loc.warn,.err{font-size:15px;font-weight:600;color:var(--ink);background:var(--ice);border-left:5px solid var(--red);border-radius:8px;padding:8px 12px;margin:0 0 14px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,150%);background:#0a1626;color:#fff;padding:10px 10px 10px 16px;border-radius:14px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);transition:transform .25s;z-index:2000;max-width:calc(100% - 24px)}
 .toast.on{transform:translate(-50%,0)}
 .toast button{min-height:40px;border:0;border-radius:10px;background:#fff;color:#0a1626;font-weight:700;padding:0 12px}
@@ -192,14 +197,26 @@ dialog::backdrop{background:rgba(5,12,25,.55)}
       <label class="fld"><span>Notes (optional)</span><textarea id="fNote" rows="2" placeholder="Era, size, condition, which rack…"></textarea></label>
       <label class="chk"><input type="checkbox" id="fBought"> I bought it</label>
       <p class="loc" id="fLoc"></p>
+      <p class="err" id="fErr" role="alert" hidden></p>
       <button class="big" type="submit" id="saveBtn">Save find</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pasteDlg" aria-labelledby="pasteDlgT">
+  <form id="pasteForm" method="dialog">
+    <div class="sh"><h2 id="pasteDlgT">Paste backup text</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+    <div class="sb">
+      <label class="fld"><span>Text from “Copy as text”</span><textarea id="pasteText" rows="6" autocomplete="off" spellcheck="false" placeholder='{"app":"rinkfinds", …}'></textarea></label>
+      <p class="err" id="pasteErr" role="alert" hidden></p>
+      <button class="big" type="submit">Import finds</button>
     </div>
   </form>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastTxt"></span><button type="button" id="toastBtn" hidden>Undo</button></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin></script>
 <script>
 {
 // [abbr, name, primary, secondary, years (retro only)]
@@ -210,11 +227,13 @@ const TEAM={};[...NOW,...RETRO].forEach(t=>TEAM[t[0]]={a:t[0],n:t[1],c1:t[2],c2:
 const KEY="rinkfinds.v1",RKEY="rinkfinds.recent";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const plain=s=>String(s??"").normalize("NFD").replace(/[\u0300-\u036f.'’]/g,"").toLowerCase().trim(); // "Montréal" → "montreal", "St. Louis" → "st louis"
 const fg=hex=>{const n=parseInt(hex.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;return (0.299*r+0.587*g+0.114*b)>150?"#111":"#fff"};
 const vars=t=>`--c1:${t.c1};--c2:${t.c2};--fg:${fg(t.c1)}`;
 const team=a=>TEAM[a]||{a:"?",n:"Unknown team",c1:"#777",c2:"#333",y:""};
 const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}};
-const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast("Couldn't save — storage is full or blocked")}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+const NOSAVE="Couldn't save — this browser's storage is full or blocked.";
 let finds=load(KEY,[]);if(!Array.isArray(finds))finds=[];
 let recent=load(RKEY,[]);if(!Array.isArray(recent))recent=[];
 let cur=recent[0]||"";        // team for next tag
@@ -230,17 +249,27 @@ if(window.L){
   map=L.map("map",{zoomControl:true,attributionControl:true}).setView([20,0],2);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
   layer=L.layerGroup().addTo(map);
+  map.on("zoomend",()=>{const open=groups.find(g=>g.mk&&g.mk.isPopupOpen());drawPins();if(open){const g=groups.find(g=>g.finds.includes(open.finds[0]));if(g)g.mk.openPopup()}});
   map.on("click",e=>{if(!picking)return;setPicking(false);openForm({lat:e.latlng.lat,lng:e.latlng.lng,acc:null})});
 }else{
   $("map").innerHTML='<div class="nomap">Map couldn\'t load (offline?). Tagging still works — finds will show here once you\'re back online.</div>';
 }
 const pinIcon=t=>L.divIcon({className:"",html:`<span class="pin" style="${vars(t)}">${esc(t.a)}</span>`,iconSize:[38,38],iconAnchor:[19,19],popupAnchor:[0,-18]});
+const popItem=f=>`<b>${esc(team(f.team).n)}</b><br>${esc(f.item||"")}${f.shop?" · "+esc(f.shop):""}<br><small>${esc(fmt(f.ts))}</small>`;
+const groupIcon=(t,n)=>L.divIcon({className:"",html:`<span class="pin" style="${vars(t)}">${esc(t.a)}<span class="n">${n}</span></span>`,iconSize:[38,38],iconAnchor:[19,19],popupAnchor:[0,-18]});
+let groups=[]; // what is on the map now: {finds, mk}
+// Finds whose pins would cover each other at this zoom share one pin with a number; its popup lists them all.
+function drawPins(){
+  layer.clearLayers();groups=[];
+  for(const f of [...finds].sort((a,b)=>b.ts-a.ts)){const at=map.project([f.lat,f.lng]);const g=groups.find(g=>g.at.distanceTo(at)<30);if(g)g.finds.push(f);else groups.push({at,finds:[f]})}
+  for(const g of groups){const f=g.finds[0],n=g.finds.length;
+    g.mk=L.marker([f.lat,f.lng],{icon:n>1?groupIcon(team(f.team),n):pinIcon(team(f.team))})
+      .bindPopup(n>1?`<b>${n} finds here</b><ul class="pop">${g.finds.map(x=>`<li>${popItem(x)}</li>`).join("")}</ul>`:popItem(f),{maxHeight:220}).addTo(layer)}
+}
 function drawMap(fit){
-  if(!map)return;layer.clearLayers();
-  const pts=[];
-  for(const f of finds){const t=team(f.team);pts.push([f.lat,f.lng]);
-    L.marker([f.lat,f.lng],{icon:pinIcon(t)}).bindPopup(`<b>${esc(t.n)}</b><br>${esc(f.item||"")}${f.shop?" · "+esc(f.shop):""}<br><small>${esc(fmt(f.ts))}</small>`).addTo(layer)}
-  if(fit&&pts.length){pts.length===1?map.setView(pts[0],15):map.fitBounds(pts,{padding:[40,40],maxZoom:15})}
+  if(!map)return;
+  if(fit&&finds.length){const pts=finds.map(f=>[f.lat,f.lng]);pts.length===1?map.setView(pts[0],15):map.fitBounds(pts,{padding:[40,40],maxZoom:15})}
+  drawPins();
 }
 function showMe(p){if(!map)return;const ll=[p.lat,p.lng];
   if(meMk)meMk.setLatLng(ll);else meMk=L.marker(ll,{icon:L.divIcon({className:"",html:'<span class="me"></span>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:-100}).addTo(map);
@@ -252,7 +281,8 @@ function dist(a,b){const R=6371e3,r=Math.PI/180,dLa=(b.lat-a.lat)*r,dLo=(b.lng-a
 let toastT=0,undoFn=null;
 function toast(msg,undo){$("toastTxt").textContent=msg;undoFn=undo||null;$("toastBtn").hidden=!undo;$("toast").classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>{$("toast").classList.remove("on");undoFn=null},undo?6000:2600)}
 $("toastBtn").addEventListener("click",()=>{if(undoFn)undoFn();undoFn=null;$("toast").classList.remove("on")});
-function save(){store(KEY,finds)}
+// Every change goes through here. If it can't be stored, nothing changes, so the screen never shows a find that isn't saved.
+function commit(next){if(!store(KEY,next))return false;finds=next;render();drawMap(false);return true}
 function chip(el,a){
   if(!a){el.innerHTML='<span class="sw" style="--c1:var(--ice);--c2:var(--line);--fg:var(--mute)">?</span><span><b>Choose team</b><small>Tap to pick from 45 teams</small></span>';return}
   const t=team(a);el.innerHTML=`<span class="sw" style="${vars(t)}">${esc(t.a)}</span><span><b>${esc(t.n)}</b><small>${t.y?"Retro · "+esc(t.y):"Tap to change"}</small></span>`}
@@ -260,8 +290,8 @@ function chip(el,a){
 // ---------- team picker ----------
 function tmBtn(t,sel){return `<button type="button" class="tm" data-team="${t.a}" aria-pressed="${t.a===sel}"><span class="sw" style="${vars(t)}">${esc(t.a)}</span><span>${esc(t.n)}${t.y?`<small>${esc(t.y)}</small>`:""}</span></button>`}
 function drawTeams(){
-  const q=$("teamSearch").value.trim().toLowerCase(),sel=pickerTarget==="form"?formTeam:cur;
-  const m=t=>!q||t.n.toLowerCase().includes(q)||t.a.toLowerCase().includes(q);
+  const q=plain($("teamSearch").value),sel=pickerTarget==="form"?formTeam:cur;
+  const m=t=>!q||plain(t.n).includes(q)||plain(t.a).includes(q);
   const now=NOW.map(x=>TEAM[x[0]]).filter(m),old=RETRO.map(x=>TEAM[x[0]]).filter(m),rec=q?[]:recent.slice(0,4).map(a=>TEAM[a]).filter(Boolean);
   let h="";
   if(rec.length)h+=`<h3>Recent</h3><div class="grid">${rec.map(t=>tmBtn(t,sel)).join("")}</div>`;
@@ -297,17 +327,20 @@ $("locBtn").addEventListener("click",async()=>{const p=await locate();if(p)$("gp
 function setPicking(on){picking=on;$("pickHint").hidden=!on;$("pickBtn").textContent=on?"Cancel picking":"Pick on map instead";if(on&&map)document.querySelector(".mapwrap").scrollIntoView({behavior:"smooth"})}
 $("pickBtn").addEventListener("click",()=>{if(!map){$("gpsMsg").textContent="The map isn't loaded, so pins can't be placed by hand right now.";return}setPicking(!picking)});
 
+const POOR=100; // metres: a position less certain than this gets a warning
 function shopsNear(p){return finds.filter(f=>f.shop&&dist(p,f)<80).sort((a,b)=>dist(p,a)-dist(p,b))}
 function openForm(p,f){
   draft={...p};const edit=!!f;
   $("formDlgT").textContent=edit?"Edit find":"New find";$("saveBtn").textContent=edit?"Save changes":"Save find";
   formTeam=edit?f.team:cur;chip($("formTeam"),formTeam);
   const item=edit?f.item:ITEMS[0];document.querySelectorAll('[name=item]').forEach(r=>r.checked=r.value===item);
-  const near=edit?[]:shopsNear(p);
+  const vague=!edit&&p.acc!=null&&p.acc>POOR;$("fErr").hidden=true;
+  const near=edit||vague?[]:shopsNear(p); // don't guess the shop when the position could be streets away
   $("fShop").value=edit?(f.shop||""):(near[0]?.shop||"");
   $("fPrice").value=edit?(f.price||""):"";$("fNote").value=edit?(f.note||""):"";$("fBought").checked=edit?!!f.bought:false;
   $("shopList").innerHTML=[...new Set(finds.map(x=>x.shop).filter(Boolean))].map(s=>`<option value="${esc(s)}">`).join("");
-  $("fLoc").textContent=`📍 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${p.acc!=null?` · ±${p.acc} m`:" · placed by hand"}${near.length?" · shop name filled from your earlier find here":""}`;
+  $("fLoc").textContent=`📍 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${p.acc!=null?` · ±${p.acc} m`:" · placed by hand"}${near.length?" · shop name filled from your earlier find here":""}${vague?" — GPS is weak here, so this pin could be well off. Try again near a door or window, or close this and use “Pick on map”.":""}`;
+  $("fLoc").classList.toggle("warn",vague);
   $("formDlg").showModal();
 }
 $("findForm").addEventListener("submit",e=>{e.preventDefault();
@@ -315,10 +348,11 @@ $("findForm").addEventListener("submit",e=>{e.preventDefault();
   const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),team:formTeam,
     item:(document.querySelector('[name=item]:checked')||{}).value||"Other",shop:$("fShop").value.trim(),price:$("fPrice").value.trim(),
     note:$("fNote").value.trim(),bought:$("fBought").checked,lat:draft.lat,lng:draft.lng,acc:draft.acc,ts:draft.ts||Date.now()};
-  const i=finds.findIndex(x=>x.id===rec.id);if(i>=0)finds[i]=rec;else finds.unshift(rec);
+  const i=finds.findIndex(x=>x.id===rec.id);
+  if(!commit(i>=0?finds.map((x,k)=>k===i?rec:x):[rec,...finds])){$("fErr").textContent=NOSAVE+" Your find is still here: free up some space and try again, or copy it down.";$("fErr").hidden=false;$("fErr").scrollIntoView({block:"nearest"});return}
   if(formTeam!==cur&&!draft.id){cur=formTeam;chip($("teamBtn"),cur)}
   recent=[formTeam,...recent.filter(x=>x!==formTeam)].slice(0,8);store(RKEY,recent);
-  save();$("formDlg").close();render();drawMap(false);
+  $("formDlg").close();
   if(map)map.setView([rec.lat,rec.lng],Math.max(map.getZoom(),15));
   toast(i>=0?"Find updated":`Tagged ${team(rec.team).n}`)});
 
@@ -328,8 +362,8 @@ function render(){
   const fs=$("filterTeam"),keep=fs.value,present=[...new Set(finds.map(f=>f.team))].sort((a,b)=>team(a).n.localeCompare(team(b).n));
   fs.innerHTML=`<option value="">All teams</option>`+present.map(a=>`<option value="${esc(a)}">${esc(team(a).n)}</option>`).join("");
   fs.value=present.includes(keep)?keep:"";
-  const q=$("filterText").value.trim().toLowerCase();
-  const list=finds.filter(f=>(!fs.value||f.team===fs.value)&&(!q||[f.shop,f.note,f.item,team(f.team).n].join(" ").toLowerCase().includes(q))).sort((a,b)=>b.ts-a.ts);
+  const q=plain($("filterText").value);
+  const list=finds.filter(f=>(!fs.value||f.team===fs.value)&&(!q||plain([f.shop,f.note,f.item,team(f.team).n].join(" ")).includes(q))).sort((a,b)=>b.ts-a.ts);
   $("finds").innerHTML=finds.length===0?'<div class="empty"><b>No finds yet.</b><br>Spot some team gear on a rack? Pick the team and hit “Tag this spot”.</div>'
    :list.length===0?'<div class="empty">Nothing matches that filter.</div>'
    :list.map(f=>{const t=team(f.team);return `<article class="find" style="${vars(t)}">
@@ -347,15 +381,15 @@ function render(){
   const rows=Object.entries(counts).sort((a,b)=>b[1]-a[1]||team(a[0]).n.localeCompare(team(b[0]).n)),max=rows[0]?.[1]||1;
   const bought=finds.filter(f=>f.bought).length,shops=new Set(finds.map(f=>f.shop).filter(Boolean)).size;
   $("paneTeams").innerHTML=rows.length?`<p class="msg" style="margin-bottom:12px">${rows.length} team${rows.length===1?"":"s"} spotted across ${shops} named shop${shops===1?"":"s"} · ${bought} bought</p>`+
-    rows.map(([a,n])=>{const t=team(a);return `<div class="bar" style="${vars(t)}"><span class="sw">${esc(t.a)}</span><div class="track"><div class="fill" style="width:${Math.max(8,n/max*100)}%"></div><span class="lab">${esc(t.n)}</span></div><span class="n">${n}</span></div>`}).join("")
+    rows.map(([a,n])=>{const t=team(a);return `<div class="bar" style="${vars(t)}"><span class="sw">${esc(t.a)}</span><div><span class="lab">${esc(t.n)}</span><div class="track"><div class="fill" style="width:${Math.max(8,n/max*100)}%"></div></div></div><span class="n">${n}</span></div>`}).join("")
     :'<div class="empty">Your team tally shows up here once you tag something.</div>';
 }
 $("filterTeam").addEventListener("change",render);$("filterText").addEventListener("input",render);
 $("finds").addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b)return;const f=finds.find(x=>x.id===b.dataset.id);if(!f)return;
-  if(b.dataset.act==="show"){if(map){document.querySelector(".mapwrap").scrollIntoView({behavior:"smooth"});map.setView([f.lat,f.lng],17);layer.eachLayer(m=>{const ll=m.getLatLng();if(ll.lat===f.lat&&ll.lng===f.lng)m.openPopup()})}}
+  if(b.dataset.act==="show"){if(map){document.querySelector(".mapwrap").scrollIntoView({behavior:"smooth"});map.setView([f.lat,f.lng],17,{animate:false});const g=groups.find(g=>g.finds.includes(f));if(g)g.mk.openPopup()}}
   else if(b.dataset.act==="edit")openForm({id:f.id,lat:f.lat,lng:f.lng,acc:f.acc,ts:f.ts},f);
-  else if(b.dataset.act==="del"){const i=finds.indexOf(f);finds.splice(i,1);save();render();drawMap(false);
-    toast(`Deleted ${team(f.team).n}`,()=>{finds.splice(i,0,f);save();render();drawMap(false)})}});
+  else if(b.dataset.act==="del"){const i=finds.indexOf(f);if(!commit(finds.filter(x=>x!==f))){toast(NOSAVE);return}
+    toast(`Deleted ${team(f.team).n}`,()=>{if(!commit([...finds.slice(0,i),f,...finds.slice(i)]))setTimeout(()=>toast(NOSAVE),0)})}});
 function tab(which){const a=which==="finds";$("tabFinds").setAttribute("aria-selected",a);$("tabTeams").setAttribute("aria-selected",!a);$("paneFinds").hidden=!a;$("paneTeams").hidden=a}
 $("tabFinds").addEventListener("click",()=>tab("finds"));$("tabTeams").addEventListener("click",()=>tab("teams"));
 
@@ -364,13 +398,22 @@ const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMon
 $("exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify({app:"rinkfinds",v:1,finds},null,1)],{type:"application/json"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`rink-finds-${today()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)});
 $("copyBtn").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(JSON.stringify({app:"rinkfinds",v:1,finds}));toast("Backup copied — paste it into a note")}catch(e){toast("Copy was blocked by the browser")}});
-$("importFile").addEventListener("change",async e=>{const file=e.target.files[0];e.target.value="";if(!file)return;
-  try{const d=JSON.parse(await file.text());const arr=Array.isArray(d)?d:d.finds;if(!Array.isArray(arr))throw 0;
-    const ids=new Set(finds.map(f=>f.id));let n=0;
-    for(const f of arr){if(f&&f.id&&typeof f.lat==="number"&&typeof f.lng==="number"&&!ids.has(f.id)){finds.push({...f,ts:Number(f.ts)||Date.now()});n++}}
-    save();render();drawMap(true);toast(`Imported ${n} new find${n===1?"":"s"}`)}catch(err){toast("That file isn't a Rink Finds backup")}});
+// Adds the finds in a backup that aren't here yet. Returns a message; throws one if nothing could be imported.
+function importBackup(text){
+  let arr;try{const d=JSON.parse(text);arr=Array.isArray(d)?d:d.finds}catch(e){}
+  if(!Array.isArray(arr))throw new Error("That isn't a Rink Finds backup. Check that all of the text was copied.");
+  const ids=new Set(finds.map(f=>f.id)),add=[];
+  for(const f of arr){if(f&&f.id&&typeof f.lat==="number"&&typeof f.lng==="number"&&!ids.has(f.id)){ids.add(f.id);add.push({...f,ts:Number(f.ts)||Date.now()})}}
+  if(!commit([...finds,...add]))throw new Error(NOSAVE+" Nothing was imported.");
+  drawMap(true);return `Imported ${add.length} new find${add.length===1?"":"s"}`}
+$("importFile").addEventListener("change",async e=>{const file=e.target.files[0];if(!file)return;
+  try{toast(importBackup(await file.text()))}catch(err){toast(err.message)}finally{e.target.value=""}});
+$("pasteBtn").addEventListener("click",()=>{$("pasteText").value="";$("pasteErr").hidden=true;$("pasteDlg").showModal()});
+$("pasteForm").addEventListener("submit",e=>{e.preventDefault();
+  try{const m=importBackup($("pasteText").value);$("pasteDlg").close();toast(m)}catch(err){$("pasteErr").textContent=err.message;$("pasteErr").hidden=false}});
 
 chip($("teamBtn"),cur);render();drawMap(true);
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{}); // lets the app open without a signal
 }
 </script>
 </body>
