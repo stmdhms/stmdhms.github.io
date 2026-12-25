@@ -1,10 +1,10 @@
 // AR floor-plan capture (WebXR immersive-ar + hit-test + dom-overlay, optional depth-sensing and plane-detection)
 // plus a 2D edit view that works without AR. Pure geometry lives in geometry.js.
 import * as THREE from 'three';
-import * as G from './geometry.js?v=2';
+import * as G from './geometry.js?v=3';
 
 const $ = (id) => document.getElementById(id);
-const KEY_PLAN = 'fp.plan.v1', KEY_LIGHTS = 'fp.lights.v1', KEY_UI = 'fp.ui.v1';
+const KEY_PLAN = 'fp.plan.v1', KEY_LIGHTS = 'fp.lights.v1', KEY_UI = 'fp.ui.v1', KEY_BACKUP = 'fp.plan.backup';
 
 // ---------- storage (always try/catch: private mode or blocked storage must not break capture) ----------
 function load(key, fallback) {
@@ -15,8 +15,13 @@ function store(key, val) {
 }
 
 // ---------- state ----------
-let plan;
-try { plan = G.normalisePlan(load(KEY_PLAN, null) || G.newPlan()); } catch { plan = G.newPlan(); }
+let plan, bootProblem = '';
+try { plan = G.normalisePlan(load(KEY_PLAN, null) || G.newPlan()); } catch {
+  store(KEY_BACKUP, load(KEY_PLAN, null)); // keep the unreadable plan instead of overwriting it with an empty one
+  plan = G.newPlan(); bootProblem = 'The plan stored on this device could not be read. A copy was kept in this browser’s storage under “' + KEY_BACKUP + '”.';
+}
+let storedStamp = (load(KEY_PLAN, null) || {}).updated; // `updated` of the stored plan this tab last read or wrote
+let saveFailed = false;
 let lightList = load(KEY_LIGHTS, null);
 try { lightList = G.parseLightList(lightList || { lights: [] }); } catch { lightList = { lights: [], switches: [], areas: [] }; }
 const ui = Object.assign({ mode: 'room', roomTool: 'corner', itemType: 'outlet', doorKind: 'door' }, load(KEY_UI, {}));
@@ -38,13 +43,32 @@ let depthOK = false, noDepthNextTime = false;
 let pole = null;                // {pos (xr), h}
 const ceilSamples = [];         // {h, src, t}
 let ceilPlaneY = null;
-const floorSamples = [];
+const floorTracker = G.makeFloorTracker();
 let floorY = null;
+let ceilManual = null;          // room picked by hand in the Ceiling tab (null: follow the phone)
 
 function savePlan() {
+  // Another tab saved something this tab has not seen (it was in AR, so it could not follow): keep that version.
+  const other = load(KEY_PLAN, null);
+  if (other && other.updated !== storedStamp) store(KEY_BACKUP, other);
+  G.assignRooms(plan);
   plan.updated = new Date().toISOString();
   plan.capture.floor_y = floorY ?? plan.capture.floor_y;
-  store(KEY_PLAN, plan);
+  const ok = store(KEY_PLAN, plan);
+  if (ok) storedStamp = plan.updated;
+  else if (session) toast('⚠ Not saved: this phone’s storage is full or blocked. Exit and save the plan file.', 5000);
+  saveFailed = !ok;
+  refreshLanding();
+  return ok;
+}
+// Another tab changed the stored plan. Show that version here, so an old tab can never overwrite it.
+function followOtherTab() {
+  if (session) return;
+  const other = load(KEY_PLAN, null);
+  if (!other || other.updated === storedStamp) return;
+  try { plan = G.normalisePlan(other); } catch { return; }
+  storedStamp = other.updated; saveFailed = false; undoStack.length = 0;
+  openRoom = plan.rooms.find((r) => !r.closed) || null; edSel = null; edDrag = null; edView = null;
   refreshLanding();
 }
 const saveUI = () => store(KEY_UI, ui);
@@ -278,6 +302,8 @@ async function askRoomName(def = '') {
 
 // ---------- landing page ----------
 function refreshLanding() {
+  $('saveWarn').style.display = saveFailed || bootProblem ? '' : 'none';
+  $('saveWarn').textContent = saveFailed ? '⚠ Your changes are NOT stored: this browser’s storage is full or blocked. Use “Save plan file” before closing this page.' : bootProblem;
   const closed = plan.rooms.filter((r) => r.closed).length;
   const doors = plan.doors.filter((d) => d.kind !== 'opening').length;
   $('planSummary').textContent = `${plan.rooms.length} room(s) (${closed} closed), ${plan.lights.length} light(s), ${plan.items.length} outlet/switch/other, ${doors} door(s), ${plan.doors.length - doors} opening(s)` +
@@ -312,8 +338,11 @@ $('btnSave').onclick = () => {
   download(`floorplan-${stamp}.json`, G.exportPlan(plan));
 };
 $('btnLoadPlanProxy').onclick = () => readFile($('filePlan'), (t) => {
-  plan = G.normalisePlan(JSON.parse(t)); openRoom = null; edSel = null; edView = null; savePlan();
-  alert('Plan loaded. When you start AR you will be asked to align with two corners of a room.');
+  const next = G.parsePlanFile(t);
+  if (!G.planIsEmpty(plan) && !confirm('Replace the plan on this device with the one in the file? You can press Undo afterwards.')) return;
+  pushUndo(); plan = next; openRoom = null; edSel = null; edView = null;
+  if (savePlan()) alert('Plan loaded. When you start AR you will be asked to align with two corners of a room.');
+  else alert('Plan loaded, but it could NOT be stored: this browser’s storage is full or blocked. It will be gone when you close this page.');
 });
 $('btnClear').onclick = () => {
   if (!confirm('Delete the captured plan on this device? (Save the file first if you need it.)')) return;
@@ -335,7 +364,7 @@ $('btnClearLights').onclick = () => setLightList({ lights: [], switches: [], are
 const edCanvas = $('editCanvas');
 let edView = null, edSel = null, edDrag = null;
 const undoStack = [];
-function pushUndo() { undoStack.push(JSON.stringify(plan)); if (undoStack.length > 40) undoStack.shift(); }
+function pushUndo(snap = JSON.stringify(plan)) { undoStack.push(snap); if (undoStack.length > 40) undoStack.shift(); }
 $('btnEdUndo').onclick = () => {
   if (!undoStack.length) return;
   plan = G.normalisePlan(JSON.parse(undoStack.pop())); openRoom = plan.rooms.find((r) => !r.closed) || null; edSel = null; savePlan();
@@ -388,6 +417,7 @@ edCanvas.addEventListener('pointerdown', (e) => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: edView.s, mid: [(a.x + b.x) / 2, (a.y + b.y) / 2], c: [edView.cx, edView.cy] };
+    if (edDrag && edDrag.moved && edDrag.draggable) savePlan(); // a second finger ends the drag: keep what it did
     edDrag = null; return;
   }
   const hit = edPick(e.offsetX, e.offsetY);
@@ -426,12 +456,7 @@ function endPointer(e) {
   if (pinch) { if (pointers.size < 2) pinch = null; edDrag = null; return; }
   const g = edDrag; edDrag = null; if (!g) return;
   if (!g.moved) { edSel = g.hit; drawEditor(); return; }
-  if (g.draggable) {
-    const h = g.hit;
-    if (h.kind === 'light') { const l = plan.lights[h.i]; l.room = G.roomAt(plan, [l.x, l.y]); }
-    if (h.kind === 'item') { const it = plan.items[h.i]; it.room = G.roomNear(plan, [it.x, it.y], 0.3); }
-    savePlan();
-  }
+  if (g.draggable) savePlan(); // also works out the rooms again
 }
 edCanvas.addEventListener('pointerup', endPointer);
 edCanvas.addEventListener('pointercancel', endPointer);
@@ -456,7 +481,7 @@ async function askNumber(title, value, html = '') {
   const n = Number(String(v).replace(',', '.'));
   return Number.isFinite(n) ? G.round3(n) : undefined;
 }
-function edit(fn) { return async () => { const snap = JSON.stringify(plan); const r = await fn(); if (r !== false) { undoStack.push(snap); savePlan(); } }; }
+function edit(fn) { return async () => { const snap = JSON.stringify(plan); const r = await fn(); if (r !== false) { pushUndo(snap); savePlan(); } }; }
 
 function renderSelPanel() {
   const p = $('selPanel'); p.innerHTML = '';
@@ -519,7 +544,7 @@ function setMode(m) {
   document.querySelectorAll('.modepanel').forEach((p) => p.classList.toggle('on', p.dataset.panel === m));
   if (m === 'align') startAlign(); else align = null;
   if (m !== 'ceiling') { pole = null; updatePoleMesh(); }
-  ceilSamples.length = 0; pendingWarn = null;
+  ceilSamples.length = 0; pendingWarn = null; ceilManual = null;
   refreshModeUI();
 }
 document.querySelectorAll('#tabs button[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
@@ -571,11 +596,10 @@ function refreshModeUI() {
     : 'Aim at the floor at one door jamb, then the other.';
   $('swingRow').style.display = lastDoor && !doorFirst && ui.doorKind === 'door' ? '' : 'none';
   // ceiling room list
-  const cr = $('ceilRoom'), cprev = cr.value; cr.innerHTML = '';
+  const cr = $('ceilRoom'); cr.innerHTML = '';
   plan.rooms.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${r.name}${r.ceiling_m ? ' — ' + r.ceiling_m.toFixed(2) + ' m' : ''}`; cr.appendChild(o); });
   if (!plan.rooms.length) cr.innerHTML = '<option value="">(capture a room first)</option>';
-  else if (cprev !== '' && plan.rooms[cprev]) cr.value = cprev;
-  else { const me = viewer && G.roomAt(plan, toPlan(viewer.raw)); const i = plan.rooms.findIndex((r) => r.name === me); cr.value = String(i >= 0 ? i : plan.rooms.length - 1); }
+  else cr.value = String(ceilRoomIndex());
   $('ceilMain').style.display = pole ? 'none' : '';
   $('poleUI').style.display = pole ? '' : 'none';
   // align
@@ -617,16 +641,26 @@ function roomTapAction() {
   const p = currentFloorPoint(); if (!p) return;
   if (ui.roomTool === 'wall') {
     if (!wallFirst) { wallFirst = p; buzz(); refreshModeUI(); rebuildScene(); return; }
+    const before = G.seqAssumptions(openRoom.seq || [], false);
     try { G.addWall(openRoom, wallFirst, p); } catch { toast('Tap the two wall points further apart (≥ 25 cm)'); return; }
-    wallFirst = null; buzz(); maybeSetOrientation(); savePlan(); refreshModeUI(); rebuildScene();
+    wallFirst = null; buzz(); maybeSetOrientation(); savePlan(); refreshModeUI(); rebuildScene(); warnAssumed(before);
     return;
   }
+  const before = G.seqAssumptions(openRoom.seq || [], false);
   const res = G.addCorner(openRoom, p);
-  buzz(); maybeSetOrientation();
+  buzz(); maybeSetOrientation(); warnAssumed(before);
   if (res === 'closed') finishRoom(); else { savePlan(); refreshModeUI(); rebuildScene(); }
 }
+// Say so when a corner had to be filled in, or when a wall seems to have been skipped.
+function warnAssumed(before) {
+  if (!openRoom) return;
+  const now = G.seqAssumptions(openRoom.seq || [], false);
+  if (now.gaps > before.gaps) toast('⚠ A wall seems to be missing before this one. Undo and tap it, or fix the outline later.', 4000);
+  else if (now.inferred > before.inferred) toast('Filled in a square corner between those two. Check it on the map.', 3000);
+}
 function finishRoom() {
-  toast(`${openRoom.name} closed: ${G.area(openRoom.points).toFixed(1)} m²`, 2500);
+  const a = G.seqAssumptions(openRoom.seq || [], true);
+  toast(`${openRoom.name} closed: ${G.area(openRoom.points).toFixed(1)} m²` + (a.gaps ? '. ⚠ A wall seems to be missing, check the outline' : a.inferred ? `. ${a.inferred} square corner(s) filled in, check the outline` : ''), a.gaps || a.inferred ? 4500 : 2500);
   openRoom = null; wallFirst = null; maybeSetOrientation(); savePlan(); refreshModeUI(); rebuildScene();
 }
 $('btnRoomStart').onclick = startRoom;
@@ -650,6 +684,7 @@ $('btnCancelRoom').onclick = () => {
 // ----- lights -----
 async function placeLightAction(typed) {
   const p = currentFloorPoint(); if (!p) return;
+  const how = fp.how;
   let light;
   if (typed) light = { entity_id: typed.startsWith('light.') ? typed : '', name: typed };
   else {
@@ -657,9 +692,12 @@ async function placeLightAction(typed) {
     light = lightList.lights.find((l) => (l.entity_id || l.name) === v);
     if (!light) { toast('Pick a light from the list or use Type…'); return; }
   }
-  if (!confirmOutside('light', p)) return;
-  const e = G.placeLight(plan, light, p, fp.how);
-  buzz(); toast(`${e.name} placed${e.room ? ' in ' + e.room : ''}${fp.how === 'projected' ? ' (projected to floor)' : ''}`);
+  // "Press again" cannot work for a typed name (the box would open again), so ask there instead.
+  if (typed) {
+    if (G.outsideAllRooms(plan, p, 0.15) && !await modal({ title: 'That spot is outside every room', html: 'Check the map. Place the light there anyway?', ok: 'Place anyway' })) return;
+  } else if (!confirmOutside('light', p)) return;
+  const e = G.placeLight(plan, light, p, how, { matchName: !typed });
+  buzz(); toast(`${e.name} placed${e.room ? ' in ' + e.room : ''}${how === 'projected' ? ' (projected to floor)' : ''}`);
   savePlan(); $('lightSelect').value = ''; refreshModeUI(); rebuildScene();
 }
 $('btnLight').onclick = () => placeLightAction();
@@ -718,6 +756,15 @@ document.querySelectorAll('[data-swing]').forEach((b) => (b.onclick = () => {
 
 // ----- ceiling -----
 const ceilRoomObj = () => plan.rooms[Number($('ceilRoom').value)] || null;
+// The room whose ceiling is being measured: the one picked by hand, else the one the phone is in, else the one
+// being captured, else the last one.
+function ceilRoomIndex() {
+  if (plan.rooms.includes(ceilManual)) return plan.rooms.indexOf(ceilManual);
+  const me = viewer && !frameUnknown() ? toPlan(viewer.raw) : null;
+  const here = me ? plan.rooms.findIndex((r) => r.closed && r.points.length >= 3 && G.pointInPolygon(me, r.points)) : -1;
+  if (here >= 0) return here;
+  return openRoom ? plan.rooms.indexOf(openRoom) : plan.rooms.length - 1;
+}
 function ceilEstimate() {
   const now = performance.now();
   while (ceilSamples.length && now - ceilSamples[0].t > 1500) ceilSamples.shift();
@@ -761,7 +808,7 @@ document.querySelectorAll('#poleUI [data-d]').forEach((b) => {
 });
 $('btnPoleSave').onclick = () => { const r = ceilRoomObj(); if (r && pole) setCeiling(r, pole.h, 'pole'); pole = null; updatePoleMesh(); refreshModeUI(); };
 $('btnPoleCancel').onclick = () => { pole = null; updatePoleMesh(); refreshModeUI(); };
-$('ceilRoom').onchange = () => refreshModeUI();
+$('ceilRoom').onchange = () => { ceilManual = ceilRoomObj(); refreshModeUI(); };
 
 // ----- align: after a restart the AR origin is new; tap corner A and B of an existing room to map back -----
 function startAlign() {
@@ -911,8 +958,9 @@ $('btnStart').onclick = async () => {
   openRoom = plan.rooms.find((r) => !r.closed) || null;
   sessionInfo = { started: new Date().toISOString(), need_align: align0, transform: null, depth: depthOK };
   plan.capture.sessions.push(sessionInfo);
-  floorSamples.length = 0; floorY = null; ceilPlaneY = null;
+  floorTracker.reset(); floorY = null; ceilPlaneY = null;
   refSpace.addEventListener('reset', () => {
+    floorTracker.reset(); floorY = null; ceilPlaneY = null; // heights are measured from the new origin
     sessionInfo.reset = true; transform = null;
     toast('AR tracking restarted — align again with two known corners', 4000);
     sessionInfo.ended = new Date().toISOString();
@@ -961,7 +1009,7 @@ function onFrame(time, frame) {
         const q = hp.transform.orientation, pos = hp.transform.position;
         const upY = 1 - 2 * (q.x * q.x + q.z * q.z); // y component of the surface normal
         const horizontal = upY > 0.9, vertical = Math.abs(upY) < 0.35;
-        if (horizontal && viewer && pos.y < viewer.y - 0.5) addFloorSample(pos.y);
+        if (horizontal && viewer && pos.y < viewer.y - 0.5) floorY = floorTracker.add(pos.y, viewer.y);
         reticleHit = { pos: { x: pos.x, y: pos.y, z: pos.z }, raw: toPlan(G.xrToPlan(pos)), horizontal, vertical, upY,
           ceiling: viewer && pos.y > viewer.y + 0.2 && (upY < -0.9 || horizontal) };
         reticle.visible = true;
@@ -978,7 +1026,7 @@ function onFrame(time, frame) {
       if (pl.orientation !== 'horizontal' && pl.orientation !== 'Horizontal') continue;
       const pp = frame.getPose(pl.planeSpace, refSpace); if (!pp) continue;
       const y = pp.transform.position.y;
-      if (y < viewer.y - 0.5) addFloorSample(y);
+      if (y < viewer.y - 0.5) floorY = floorTracker.add(y, viewer.y, false);
       else if (y > viewer.y + 0.2) ceil = ceil === null ? y : Math.min(ceil, y);
     }
     ceilPlaneY = ceil;
@@ -1053,18 +1101,19 @@ function onFrame(time, frame) {
   } else if (doorFirst && cur && ui.mode === 'door') {
     meas.style.display = 'block'; meas.textContent = `${G.dist(doorFirst, cur).toFixed(2)} m`;
   } else meas.style.display = 'none';
-  if (time - lastMapDraw > 150) { lastMapDraw = time; drawMap(); }
+  if (time - lastMapDraw > 150) {
+    lastMapDraw = time; drawMap();
+    // follow the phone from room to room, but never while a pole is standing or the list is open
+    if (ui.mode === 'ceiling' && !pole && plan.rooms.length && document.activeElement !== $('ceilRoom')) $('ceilRoom').value = String(ceilRoomIndex());
+  }
   renderer.render(scene, camera);
 }
 
-function addFloorSample(y) {
-  floorSamples.push(y); if (floorSamples.length > 300) floorSamples.shift();
-  const sorted = [...floorSamples].sort((a, b) => a - b);
-  floorY = sorted[Math.floor(sorted.length * 0.1)];
-}
-
 // ---------- boot ----------
-document.addEventListener('visibilitychange', () => { if (document.hidden) savePlan(); });
+// Every change is saved when it is made, so going to the background only matters during capture. Saving here from
+// an idle tab would overwrite a newer plan made in another tab.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) followOtherTab(); else if (session) savePlan(); });
+window.addEventListener('storage', (e) => { if (e.key === KEY_PLAN || e.key === null) followOtherTab(); });
 window.addEventListener('resize', () => { drawMap(); drawEditor(); });
 async function readFragment() {
   if (!location.hash || !/lightsz?=/.test(location.hash)) return;

@@ -159,12 +159,16 @@ function classifyEdges(p, tol) {
 
 // Merge parallel axis walls (across rooms) whose offsets are within snapM and whose extents overlap or nearly
 // touch onto their length-weighted mean, so rooms sharing a wall line up instead of overlapping/gapping.
-export function snapOffsets(allLines, snapM) {
+// Two walls of the SAME room (lines tagged with the same `room`) only merge when they are practically equal:
+// a 12 cm step in a wall is a real step, not a measuring error.
+export function snapOffsets(allLines, snapM, sameRoomM = 0.05) {
+  const clash = (c, l) => l.room !== undefined && c.m.some((o) => o.room === l.room && Math.abs(o.c0 - l.c0) >= sameRoomM);
+  for (const l of allLines) l.c0 = l.c;
   for (const kind of ['h', 'v']) {
     const ls = allLines.filter((l) => l.kind === kind).sort((a, b) => a.c - b.c);
     const clusters = [];
     for (const l of ls) {
-      const cl = clusters.find((c) => Math.abs(c.c - l.c) <= snapM &&
+      const cl = clusters.find((c) => Math.abs(c.c - l.c) <= snapM && !clash(c, l) &&
         c.m.some((o) => l.span[0] <= o.span[1] + 1.0 && o.span[0] <= l.span[1] + 1.0));
       if (cl) {
         cl.m.push(l);
@@ -209,6 +213,7 @@ export function squareRooms(rooms, ang = 0, tolDeg = 12, snapM = SAME_WALL_M) {
   const tol = (tolDeg * Math.PI) / 180;
   const ps = rooms.map((r) => (r.points.length >= 3 ? simplify(r.points).map((q) => rotate(q, ang)) : null));
   const ls = ps.map((p) => (p && p.length >= 3 ? classifyEdges(p, tol) : null));
+  ls.forEach((lines, room) => lines && lines.forEach((l) => { l.room = room; }));
   snapOffsets(ls.filter(Boolean).flat(), snapM);
   return rooms.map((r, i) => (ls[i] ? rebuildFromLines(ps[i], ls[i]).map((q) => rotate(q, -ang)).map(([x, y]) => [round3(x), round3(y)]) : r.points));
 }
@@ -283,27 +288,58 @@ export function wallJunction(w1, w2, parallelDeg = PARALLEL_DEG, sameM = SAME_WA
   return [x];
 }
 
+// A tapped corner next to a tapped wall normally lies on that wall. When it does not, the wall between them was
+// never tapped and one corner is missing. Assume that corner is square: it is the foot of the perpendicular from
+// the corner to the wall. `after` says whether the corner follows the wall (true) or comes before it (false); the
+// foot must lie beyond that end of the wall, otherwise more than one corner is missing and nothing can be inferred.
+// Returns 'none' (nothing missing), {p} (the inferred corner) or 'gap' (missing, but not inferable).
+export function inferCorner(w, c, after, sameM = SAME_WALL_M) {
+  if (distToLine(c, w[0], w[1]) < sameM) return 'none';
+  const p = projectOnLine(c, w[0], w[1]), L = dist(w[0], w[1]) || 1e-9;
+  const along = ((p[0] - w[0][0]) * (w[1][0] - w[0][0]) + (p[1] - w[0][1]) * (w[1][1] - w[0][1])) / L;
+  return (after ? along >= L - sameM : along <= sameM) ? { p } : 'gap';
+}
+
+// What had to be assumed to turn a sequence into an outline: {inferred: number of square corners filled in,
+// gaps: number of places where a wall seems to be missing}.
+export function seqAssumptions(seq, closed) {
+  const out = { inferred: 0, gaps: 0 }, n = seq.length;
+  for (let i = closed ? 0 : 1; i < n; i++) {
+    const prev = seq[(i - 1 + n) % n], e = seq[i];
+    const got = e.c && prev.w ? inferCorner(prev.w, e.c, true) : e.w && prev.c ? inferCorner(e.w, prev.c, false) : 'none';
+    if (got === 'gap') out.gaps++; else if (got !== 'none') out.inferred++;
+  }
+  return out;
+}
+
 // Polygon (list of corners) for an element sequence. Open sequences keep the outer ends of the first and
 // last wall so the drawing ends where the user tapped.
 export function polygonFromSeq(seq, closed) {
   const n = seq.length, out = [];
   for (let i = 0; i < n; i++) {
     const e = seq[i];
-    if (e.c) { out.push(e.c); continue; }
     const prev = closed ? seq[(i - 1 + n) % n] : i > 0 ? seq[i - 1] : null;
+    if (e.c) {
+      const mid = prev && prev.w ? inferCorner(prev.w, e.c, true) : 'none';
+      if (mid.p) out.push(mid.p);
+      out.push(e.c);
+      continue;
+    }
     if (!prev || prev === e) out.push(e.w[0]);
     else if (prev.w) out.push(...wallJunction(prev.w, e.w));
+    else { const mid = inferCorner(e.w, prev.c, false); if (mid.p) out.push(mid.p); }
     if (!closed && i === n - 1) out.push(e.w[1]);
   }
   return out.map(([x, y]) => [round3(x), round3(y)]);
 }
 
 // Live prediction while the second point of the current wall is being aimed: the corner it will make with
-// the previous wall (or null if there is no previous wall / the walls are parallel).
+// the previous wall, or the square corner that will be filled in after a tapped corner that is not on this wall
+// (null when there is nothing before it, the walls are parallel, or the previous corner is on this wall).
 export function predictCorner(seq, a, b) {
   if (!seq.length || !a || !b || dist(a, b) < 0.05) return null;
   const prev = seq[seq.length - 1];
-  if (!prev.w) return null;
+  if (!prev.w) return inferCorner([a, b], prev.c, false).p || null;
   const j = wallJunction(prev.w, [a, b]);
   return j.length === 1 ? j[0] : null;
 }
@@ -336,6 +372,35 @@ export function floorPoint(hit, ray, floorY, tol = FLOOR_TOL_M) {
   const p = ray ? rayFloor(ray.origin, ray.dir, floorY) : null;
   if (p) return { ok: true, how: 'projected', pos: p, rejected: hit ? round3(hit.pos.y - floorY) : null };
   return { ok: false, reason: 'off-floor' };
+}
+
+// Floor height from horizontal surfaces seen by the camera. Tables, beds and sofas are horizontal too, so the
+// height is only refined by surfaces close to it, and it moves to another level only when that makes sense:
+//   down: the phone keeps looking at something lower (the first guess was a table), or
+//   up:   the phone keeps looking at something higher AND is itself held correspondingly higher (a step up).
+// Looking at a table for a long time does neither. `gaze` is false for planes merely detected somewhere in view.
+export function makeFloorTracker({ band = FLOOR_TOL_M, keep = 120, need = 15 } = {}) {
+  let y = null, near = [], other = [], carry = [];
+  const settle = (level, eyeY) => { y = level; near = [level]; other = []; carry = [eyeY - level]; };
+  return {
+    get y() { return y; },
+    reset() { y = null; near = []; other = []; carry = []; },
+    add(sample, eyeY, gaze = true) {
+      if (y === null) { settle(sample, eyeY); return y; }
+      if (Math.abs(sample - y) <= band) {
+        near.push(sample); if (near.length > keep) near.shift();
+        y = [...near].sort((a, b) => a - b)[Math.floor(near.length * 0.25)];
+        if (gaze) { other = []; carry.push(eyeY - y); if (carry.length > keep) carry.shift(); }
+        return y;
+      }
+      if (!gaze) return y;
+      const plausible = sample < y || eyeY - sample > median(carry) - 0.4 * (sample - y);
+      if (!plausible) { other = []; return y; }
+      other = other.filter((o) => Math.abs(o - sample) <= band); other.push(sample);
+      if (other.length >= need) settle(median(other), eyeY);
+      return y;
+    },
+  };
 }
 
 export function median(xs) {
@@ -443,6 +508,30 @@ export function normalisePlan(obj) {
   return plan;
 }
 
+// A plan read from a file the user picked. Says what is wrong instead of quietly turning another JSON file (such
+// as lights.json, which sits right next to it) into an empty plan.
+export function parsePlanFile(text) {
+  let obj;
+  try { obj = JSON.parse(text); } catch { throw new Error('it is not a JSON file.'); }
+  if (!obj || !Array.isArray(obj.rooms)) {
+    throw new Error(Array.isArray(obj) || (obj && Array.isArray(obj.lights)) ? 'it is a list of lights, not a plan. Use “Load lights.json” for it.' : 'it is not a floor plan file.');
+  }
+  return normalisePlan(obj);
+}
+
+export function planIsEmpty(plan) {
+  return !plan.rooms.length && !plan.lights.length && !plan.items.length && !plan.doors.length;
+}
+
+// Work out again which room every light, item and door is in. Rooms get renamed, closed, moved and deleted after
+// things were placed in them, so the names stored at placing time go stale.
+export function assignRooms(plan) {
+  for (const l of plan.lights) l.room = roomAt(plan, [l.x, l.y]);
+  for (const it of plan.items) it.room = roomNear(plan, [it.x, it.y], 0.3);
+  for (const d of plan.doors) d.room = roomAt(plan, [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2]);
+  return plan;
+}
+
 // Room-containing-point lookup (closed rooms only); returns the room name or null.
 export function roomAt(plan, p) {
   for (const r of plan.rooms) if (r.closed && r.points.length >= 3 && pointInPolygon(p, r.points)) return r.name;
@@ -488,7 +577,8 @@ export function newRoom(name) {
 export function addCorner(room, p) {
   if (room.closed) throw new Error('room already closed');
   const firstCorner = room.seq ? (room.seq.length && room.seq[0].c) : room.points[0];
-  if (room.points.length >= 3 && firstCorner && dist(firstCorner, p) <= CLOSE_TOLERANCE_M) {
+  const closes = () => (room.seq ? polygonFromSeq(room.seq, true) : room.points).length >= 3;
+  if (room.points.length >= 3 && firstCorner && dist(firstCorner, p) <= CLOSE_TOLERANCE_M && closes()) {
     room.closed = true; syncPoints(room);
     return 'closed';
   }
@@ -524,9 +614,12 @@ export function freezeRoom(room) {
   room.seq = room.points.map((c) => ({ c: [...c] }));
 }
 
-// Place (or move) a light. Re-placing an entity replaces its old position.
-export function placeLight(plan, light, p, how) {
-  plan.lights = plan.lights.filter((l) => !(light.entity_id && l.entity_id === light.entity_id));
+// Place (or move) a light. Re-placing an entity replaces its old position. A light without an entity id is only
+// recognised by its name, and only with `matchName` (used for lights picked from the list): someone typing
+// "Downlight" six times means six lights.
+export function placeLight(plan, light, p, how, { matchName = false } = {}) {
+  const same = (l) => (light.entity_id ? l.entity_id === light.entity_id : matchName && !l.entity_id && l.name === light.name);
+  plan.lights = plan.lights.filter((l) => !same(l));
   const entry = { entity_id: light.entity_id || '', name: light.name || light.entity_id || 'Light', x: p[0], y: p[1], room: roomAt(plan, p) };
   if (how) entry.how = how;
   plan.lights.push(entry);
@@ -544,7 +637,7 @@ export function placeItem(plan, item, p) {
 }
 
 export function exportPlan(plan) {
-  const out = normalisePlan(plan);
+  const out = assignRooms(normalisePlan(plan));
   out.updated = new Date().toISOString();
   out.summary = {
     rooms: out.rooms.map((r) => ({ name: r.name, corners: r.points.length, closed: r.closed,

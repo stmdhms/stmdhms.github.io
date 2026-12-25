@@ -33,6 +33,7 @@
   #landing h2 { font-size:16px; margin:0 0 8px; }
   #editCanvas { width:100%; aspect-ratio:1/1; max-height:75vh; background:#0c0f13; border-radius:10px; display:block; touch-action:none; }
   #selPanel { margin-top:8px; background:#11161c; border-radius:10px; padding:10px; min-height:48px; }
+  #saveWarn { margin:8px 0; padding:10px 12px; border-radius:10px; background:rgba(150,20,20,.9); color:#fff; font-weight:600; }
   .help ol { margin:6px 0; padding-left:20px; } .help li { margin:4px 0; }
   details summary { cursor:pointer; font-weight:600; min-height:32px; }
   /* ---- AR overlay ---- */
@@ -79,6 +80,7 @@
 <div id="app">
   <div id="landing">
     <h1>Floor plan capture</h1>
+    <div id="saveWarn" role="alert" style="display:none"></div>
     <div class="mut">Walk the house with the phone in AR: mark rooms (corners or walls), doors, ceiling heights, lights, outlets and switches. Everything stays on this device until you save the file.</div>
     <section>
       <div class="row"><button id="btnStart" class="primary big" disabled>Start AR</button></div>
@@ -202,6 +204,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="./app.js?v=2"></script>
+<script type="module" src="./app.js?v=3"></script>
 </body>
 </html>
